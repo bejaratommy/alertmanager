@@ -87,6 +87,74 @@ func TestTelegramRetry(t *testing.T) {
 	}
 }
 
+func TestTelegramNotifyWithReason(t *testing.T) {
+	tests := []struct {
+		name           string
+		statusCode     int
+		responseBody   string
+		expectedReason notify.Reason
+		noError        bool
+	}{
+		{
+			name:         "with a 2xx status code",
+			statusCode:   http.StatusOK,
+			responseBody: `{"ok":true,"result":{"chat":{}}}`,
+			noError:      true,
+		},
+		{
+			name:           "with a 4xx status code",
+			statusCode:     http.StatusUnauthorized,
+			responseBody:   `{"ok":false,"error_code":401,"description":"Unauthorized"}`,
+			expectedReason: notify.ClientErrorReason,
+		},
+		{
+			name:           "with a 5xx status code",
+			statusCode:     http.StatusInternalServerError,
+			responseBody:   `{"ok":false,"error_code":500,"description":"Internal Server Error"}`,
+			expectedReason: notify.ServerErrorReason,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.statusCode)
+				w.Write([]byte(tt.responseBody))
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+
+			cfg := config.TelegramConfig{
+				Message:    "test",
+				HTTPConfig: &commoncfg.HTTPClientConfig{},
+				BotToken:   "secret",
+				APIUrl:     &amcommoncfg.URL{URL: u},
+				ChatID:     1234,
+			}
+
+			notifier, err := New(&cfg, test.CreateTmpl(t), promslog.NewNopLogger())
+			require.NoError(t, err)
+
+			ctx := context.Background()
+			ctx = notify.WithGroupKey(ctx, "1")
+
+			alert1 := &types.Alert{
+				Alert: model.Alert{
+					StartsAt: time.Now(),
+					EndsAt:   time.Now().Add(time.Hour),
+				},
+			}
+			_, err = notifier.Notify(ctx, alert1)
+			if tt.noError {
+				require.NoError(t, err)
+			} else {
+				var reasonError *notify.ErrorWithReason
+				require.ErrorAs(t, err, &reasonError)
+				require.Equal(t, tt.expectedReason, reasonError.Reason)
+			}
+		})
+	}
+}
+
 func TestTelegramNotify(t *testing.T) {
 	token := "secret"
 

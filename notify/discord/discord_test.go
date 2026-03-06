@@ -131,6 +131,70 @@ func TestDiscordTemplating(t *testing.T) {
 	}
 }
 
+func TestDiscordNotifyWithReason(t *testing.T) {
+	tests := []struct {
+		name           string
+		statusCode     int
+		expectedReason notify.Reason
+		noError        bool
+	}{
+		{
+			name:       "with a 2xx status code",
+			statusCode: http.StatusOK,
+			noError:    true,
+		},
+		{
+			name:           "with a 4xx status code",
+			statusCode:     http.StatusUnauthorized,
+			expectedReason: notify.ClientErrorReason,
+		},
+		{
+			name:           "with a 5xx status code",
+			statusCode:     http.StatusInternalServerError,
+			expectedReason: notify.ServerErrorReason,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.statusCode)
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+
+			notifier, err := New(
+				&config.DiscordConfig{
+					WebhookURL: &amcommoncfg.SecretURL{URL: u},
+					HTTPConfig: &commoncfg.HTTPClientConfig{},
+					Title:      `{{ template "discord.default.title" . }}`,
+					Message:    `{{ template "discord.default.message" . }}`,
+				},
+				test.CreateTmpl(t),
+				promslog.NewNopLogger(),
+			)
+			require.NoError(t, err)
+
+			ctx := context.Background()
+			ctx = notify.WithGroupKey(ctx, "1")
+
+			alert1 := &types.Alert{
+				Alert: model.Alert{
+					StartsAt: time.Now(),
+					EndsAt:   time.Now().Add(time.Hour),
+				},
+			}
+			_, err = notifier.Notify(ctx, alert1)
+			if tt.noError {
+				require.NoError(t, err)
+			} else {
+				var reasonError *notify.ErrorWithReason
+				require.ErrorAs(t, err, &reasonError)
+				require.Equal(t, tt.expectedReason, reasonError.Reason)
+			}
+		})
+	}
+}
+
 func TestDiscordRedactedURL(t *testing.T) {
 	ctx, u, fn := test.GetContextWithCancelingURL()
 	defer fn()

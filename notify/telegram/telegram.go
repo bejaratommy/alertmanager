@@ -15,6 +15,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -108,7 +109,11 @@ func (n *Notifier) Notify(ctx context.Context, alert ...*types.Alert) (bool, err
 		ParseMode:             n.conf.ParseMode,
 	})
 	if err != nil {
-		return true, err
+		var te *telebot.Error
+		if errors.As(err, &te) {
+			return true, notify.NewErrorWithReason(notify.GetFailureReasonFromStatusCode(te.Code), err)
+		}
+		return true, notify.NewErrorWithReason(notify.DefaultReason, err)
 	}
 	logger.Debug("Telegram message successfully published", "message_id", message.ID, "chat_id", message.Chat.ID)
 
